@@ -11994,6 +11994,47 @@ Give me the CSV file.`;
       <div id="sync-connect-msg"></div>`, (data) => { connectCloud(data); return false; }, 'Sign in');
   }
 
+  /** Sign-in couldn't reach the project: work out why. Offline? An address that isn't a Supabase project? Then ask the
+   *  project's health check, with the key: a reply means the address is right (so this browser is blocking sign-in,
+   *  or the key is wrong, or the project is paused); no readable reply but something there means paused or setting
+   *  up; nothing at all means a wrong address or a network that blocks supabase.co. */
+  async function cloudReachHelp(cfg) {
+    const host = cfg.url.replace(/^https:\/\//, '');
+    const test = `${cfg.url}/auth/v1/health`;
+    const dash = '<a href="https://supabase.com/dashboard" target="_blank" rel="noopener">Supabase dashboard</a>';
+    const say = (lead, items) => `<b class="sync-diag-lead">${lead}</b><ul class="sync-help">${items.map((x) => `<li>${x}</li>`).join('')}</ul>`;
+    if (!navigator.onLine) return say('This device is offline.', ['Connect to Wi-Fi or cellular, then tap <b>Sign in</b> again.']);
+    const m = /^([a-z0-9-]+)\.supabase\.co$/i.exec(host);
+    if (/\.supabase\.co$/i.test(host) && !(m && /^[a-z]{20}$/.test(m[1]))) {
+      return say('That doesn\'t look like a Supabase project address.', [
+        'It should be <b>https://</b>, then your 20-letter project ID, then <b>.supabase.co</b> (like https://abcdefghijklmnopqrst.supabase.co).',
+        `Copy it from the <b>Connect</b> button in your ${dash}, or Project Settings → Data API.`]);
+    }
+    const ask = (opts) => {
+      const ac = new AbortController(); const t = setTimeout(() => ac.abort(), 8000);
+      return fetch(test, { ...opts, cache: 'no-store', signal: ac.signal }).finally(() => clearTimeout(t));
+    };
+    let r = null;
+    try { r = await ask({ headers: { apikey: cfg.key } }); } catch (e) { r = null; }
+    const paused = [`Open your ${dash}. If the project says <b>Paused</b>, click <b>Restore project</b>; if it says <b>Setting up</b>, give it a few minutes.`, 'Then tap <b>Sign in</b> again.'];
+    if (r && r.ok) {
+      return say('The project answered just now, so the address is right.', ['Tap <b>Sign in</b> again.',
+        'If it fails again, something in this browser is blocking sign-in. Try a private window with extensions turned off, or set up sync on your phone first.']);
+    }
+    if (r && (r.status === 401 || r.status === 403)) {
+      return say('The project answered, but turned down the key.', [
+        `Copy the <b>publishable</b> key (it starts with sb_publishable_) or the <b>anon</b> key from the <b>Connect</b> button in your ${dash} (or Project Settings → API Keys) and paste it in again.`]);
+    }
+    if (r) return say(`The project answered with an error (${r.status}): it's probably paused, restoring or still being set up.`, paused);
+    let there = false;
+    try { await ask({ mode: 'no-cors' }); there = true; } catch (e) { there = false; }
+    if (there) return say('The project is there but isn\'t answering normally: it\'s probably paused, restoring or still being set up.', paused);
+    return say(`Nothing answered at ${esc(host)}.`, [
+      `Check the address against the <b>Connect</b> button in your ${dash}: one wrong letter in the 20-letter project ID does this. A project created in the last few minutes may not be ready yet.`,
+      'If the address is right, this network or a browser extension may be blocking supabase.co (work networks and VPNs often do). Try your phone on cellular, or a private window with extensions off.',
+      `To check by hand, <a href="${esc(test)}" target="_blank" rel="noopener">open the project's test link</a>: a short message such as "No API key found" means the project is up.`]);
+  }
+
   async function connectCloud(data) {
     const msg = $('#sync-connect-msg');
     const show = (html) => { if (msg) msg.innerHTML = html; };
@@ -12006,7 +12047,14 @@ Give me the CSV file.`;
       const client = sb && cloudCfg && cloudCfg.url === cfg.url && cloudCfg.key === cfg.key ? sb : makeClient(cfg);
       const cred = { email: data.email.trim(), password: data.password };
       const res = data.signup ? await client.auth.signUp(cred) : await client.auth.signInWithPassword(cred);
-      if (res.error) return fail(/fetch|network/i.test(res.error.message || '') ? 'Could not reach that project. Check the Project URL and your connection.' : res.error.message || 'Could not sign in.');
+      if (res.error) {
+        // Couldn't get through, or got a reply that isn't Supabase's (a paused project's page, a 5xx): find out why.
+        const e = res.error;
+        const unreachable = /fetch|network|valid JSON|Unexpected token/i.test(e.message || '') || e.name === 'AuthRetryableFetchError' || e.name === 'AuthUnknownError' || (e.status >= 500);
+        if (!unreachable) return fail(e.message || 'Could not sign in.');
+        show('<div class="muted">Couldn\'t reach the project. Checking why…</div>');
+        return show(`<div class="sync-diag">${await cloudReachHelp(cfg)}</div>`);
+      }
       if (!res.data.session) return show('<div class="muted">Account created. Open the confirmation email, then come back, untick the box and sign in.</div>');
       const user = res.data.session.user;
       const probe = await client.from('records').select('key').eq('user_id', user.id).limit(1);
@@ -12038,7 +12086,8 @@ Give me the CSV file.`;
           <span><strong>Use the cloud data</strong>: replace what's on this device. Best if this device only has test or sample data.</span></label>`,
       (choice) => { finish(choice.mode === 'cloud'); return false; }, 'Continue');
     } catch (e) {
-      fail(e.message || 'Could not reach the database. Check your connection.');
+      if (/fetch|network|valid JSON|Unexpected token/i.test(e.message || '')) show(`<div class="sync-diag">${await cloudReachHelp(cfg)}</div>`);
+      else fail(e.message || 'Could not reach the database. Check your connection.');
     }
   }
 
