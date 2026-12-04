@@ -802,6 +802,14 @@ Sync uses your own [Supabase](https://supabase.com) project (a hosted Postgres d
 3. In Bbars OS on each device, tap **☁ Set up sync** and enter the Project URL, the publishable
    (anon) key, and an email and password. Tick "create my account" the first time only.
 
+If sign-in can't reach the project, the dialog checks why and says what to do: this device is
+offline; the address isn't a Supabase project address (`https://` + a 20-letter project ID +
+`.supabase.co`); the project answered, so something in this browser is blocking sign-in (try a
+private window or the phone); the project turned down the key; the project is paused, restoring
+or still being set up (**Restore project** in the dashboard); or nothing answers at that address
+(a wrong letter in the project ID, or a network or extension blocking supabase.co), with a test
+link to open by hand.
+
 The app syncs a few seconds after each change, when it's reopened, every minute while it's open,
 and as soon as a lost connection comes back. Offline edits are kept and uploaded later.
 
